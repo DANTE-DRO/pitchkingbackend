@@ -15,7 +15,7 @@ const express = require("express");
 const crypto = require("crypto");
 const store = require("../lib/store");
 const { sendEmail } = require("../lib/email");
-const { initiateSTKPush, waitForSettlement } = require("../lib/payment");
+const { initiateSTKPush, waitForSettlement, resolvePayment } = require("../lib/payment");
 
 const router = express.Router();
 
@@ -107,22 +107,24 @@ router.post("/challenges", async (req, res) => {
 
   const challengeId = genChallengeId();
 
-  // 1) Send the real STK Push to the customer's phone.
-  const payment = await initiateSTKPush({
+  // 1) Take payment — mobile money STK (unchanged) or the new card option.
+  const paymentMethod = req.body.paymentMethod === "card" ? "card" : "mobile_money";
+  const { payment, settlement } = await resolvePayment({
+    paymentMethod,
     phone,
     amount: stake,
     accountRef: challengeId,
     description: `Stake for challenge "${name}"`,
+    reference: req.body.reference,
+    email,
   });
   if (!payment.success) {
     return res.status(402).json({ error: payment.error || "Payment could not be completed. Please try again." });
   }
 
-  // 2) Wait for the customer to enter their M-Pesa PIN and for the
-  //    KCB callback to confirm settlement. Only then do we create
-  //    the challenge — otherwise a cancelled/failed PIN entry would
-  //    still leave a live challenge record on the system.
-  const settlement = await waitForSettlement(payment.checkoutRequestId);
+  // 2) Only create the challenge once settlement actually succeeds —
+  //    otherwise a cancelled/failed payment would still leave a live
+  //    challenge record on the system.
   if (settlement.status !== "SUCCESS") {
     return res.status(402).json({
       error: settlement.message || "Payment was not completed. Please try again.",
@@ -215,20 +217,21 @@ router.post("/challenges/join", async (req, res) => {
   //    We append a short per-join suffix so every joiner gets a unique
   //    reference while still tying the payment back to this challenge.
   const joinRef = `${c.id}J${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
-  const payment = await initiateSTKPush({
+  const paymentMethod = req.body.paymentMethod === "card" ? "card" : "mobile_money";
+  const { payment, settlement } = await resolvePayment({
+    paymentMethod,
     phone,
     amount: joinAmount,
     accountRef: joinRef,
     description: `Stake to join challenge "${c.name}"`,
+    reference: req.body.reference,
+    email,
   });
   if (!payment.success) {
     return res.status(402).json({ error: payment.error || "Payment could not be completed. Please try again." });
   }
 
-  // 2) Wait for the KCB callback to confirm the customer entered
-  //    their M-Pesa PIN and the money actually moved. Only then
-  //    do we add them to the challenge.
-  const settlement = await waitForSettlement(payment.checkoutRequestId);
+  // 2) Only add them to the challenge once settlement actually succeeds.
   if (settlement.status !== "SUCCESS") {
     const cancelled = /cancel/i.test(settlement.message || "") || settlement.resultCode === 1032;
     return res.status(402).json({

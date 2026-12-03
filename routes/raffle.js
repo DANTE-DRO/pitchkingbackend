@@ -2,7 +2,7 @@ const express = require("express");
 const crypto = require("crypto");
 const store = require("../lib/store");
 const { sendEmail } = require("../lib/email");
-const { initiateSTKPush, waitForSettlement } = require("../lib/payment");
+const { initiateSTKPush, waitForSettlement, resolvePayment } = require("../lib/payment");
 
 const router = express.Router();
 
@@ -36,23 +36,29 @@ router.post("/raffle/buy", async (req, res) => {
 
   const totalCost = qty * account.ticketPrice;
 
-  // 1) Fire the real STK Push to the buyer's phone.
-  const payment = await initiateSTKPush({
+  // 1) Take payment. paymentMethod "card" (new) verifies a Paystack
+  //    Inline reference; anything else (default) is the unchanged STK
+  //    Push flow — same two variables, same shapes, as before.
+  const paymentMethod = req.body.paymentMethod === "card" ? "card" : "mobile_money";
+  const { payment, settlement } = await resolvePayment({
+    paymentMethod,
     phone,
     amount: totalCost,
     accountRef: account.id,
     description: `${qty} raffle ticket(s) for ${account.name}`,
+    reference: req.body.reference,
+    email,
   });
 
   if (!payment.success) {
     return res.status(402).json({ error: payment.error || "Payment could not be completed. Please try again." });
   }
 
-  // 2) Wait for the KCB callback to confirm the customer entered
-  //    their M-Pesa PIN and the money actually moved. Only then
-  //    do we issue tickets and send the confirmation email —
-  //    otherwise a cancelled PIN entry would still hand out tickets.
-  const settlement = await waitForSettlement(payment.checkoutRequestId);
+  // 2) For mobile money this waited for the KCB/Paystack callback to
+  //    confirm the customer entered their PIN; for card, resolvePayment
+  //    already verified the transaction with Paystack. Either way, we
+  //    only issue tickets and send the confirmation email on SUCCESS —
+  //    otherwise a cancelled/failed payment would still hand out tickets.
   if (settlement.status !== "SUCCESS") {
     return res.status(402).json({
       error: settlement.message || "Payment was not completed. Please try again.",
@@ -139,7 +145,7 @@ router.post("/raffle/buy", async (req, res) => {
 // record until the admin explicitly removes it.
 // ------------------------------------------------------------------
 router.post("/raffle/join-tournament", async (req, res) => {
-  const { accountId, amount, phone } = req.body;
+  const { accountId, amount, phone, email } = req.body;
 
   if (!accountId || !amount || !phone) {
     return res.status(400).json({ error: "accountId, amount and phone are required" });
@@ -155,21 +161,24 @@ router.post("/raffle/join-tournament", async (req, res) => {
     return res.status(400).json({ error: "This raffle is no longer open for tournament entry" });
   }
 
-  // 1) Fire the real STK Push to the buyer's phone.
-  const payment = await initiateSTKPush({
+  // 1) Take payment — mobile money STK (unchanged) or the new card option.
+  const paymentMethod = req.body.paymentMethod === "card" ? "card" : "mobile_money";
+  const { payment, settlement } = await resolvePayment({
+    paymentMethod,
     phone,
     amount: entryAmount,
     accountRef: `${account.id}T`,
     description: `Tournament entry for ${account.name}`,
+    reference: req.body.reference,
+    email,
   });
 
   if (!payment.success) {
     return res.status(402).json({ error: payment.error || "Payment could not be completed. Please try again." });
   }
 
-  // 2) Wait for the KCB callback to confirm the customer entered
-  //    their M-Pesa PIN and the money actually moved.
-  const settlement = await waitForSettlement(payment.checkoutRequestId);
+  // 2) For mobile money this waited for the payment gateway's callback;
+  //    for card, resolvePayment already verified the transaction.
   if (settlement.status !== "SUCCESS") {
     return res.status(402).json({
       error: settlement.message || "Payment was not completed. Please try again.",

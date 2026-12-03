@@ -1,8 +1,10 @@
 const express = require("express");
 const store = require("../lib/store");
 const wallet = require("../lib/wallet");
+const db = require("../lib/db");
 const { login, requireAdmin, logout } = require("../lib/auth");
 const { rateLimit } = require("../lib/security");
+const { activeProvider } = require("../lib/payment");
 
 const router = express.Router();
 
@@ -102,6 +104,23 @@ router.get("/admin/wallet", requireAdmin, (req, res) => {
     entries: wallet.list(limit),
     generatedAt: new Date().toISOString(),
   });
+});
+
+// ─────────────────────────────────────────────────────────────
+// NEON DATABASE SYNC STATUS — surfaced on the admin dashboard so the
+// operator can see, at a glance, that raffle/challenge/wallet data is
+// being backed up to Postgres and will survive the next redeploy.
+// Additive endpoints. No existing route/logic is modified.
+// ─────────────────────────────────────────────────────────────
+router.get("/admin/db-status", requireAdmin, (req, res) => {
+  res.json({ ...db.getStatus(), paymentProvider: activeProvider });
+});
+
+// Manual "Sync now" button — runs one export + one restore cycle
+// immediately instead of waiting for the next scheduled tick.
+router.post("/admin/db-sync-now", requireAdmin, async (req, res) => {
+  const result = await db.forceSyncNow();
+  res.json({ ...result, status: db.getStatus() });
 });
 
 router.get("/admin/settings", requireAdmin, (req, res) => {

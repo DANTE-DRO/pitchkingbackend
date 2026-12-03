@@ -85,6 +85,12 @@
   <div class="dash-grid" id="dashGrid">
     <p class="help">Loading totals…</p>
   </div>
+
+  <h2 class="section-title" style="margin-top:30px;font-size:16px;">▸ Database Sync (Neon)</h2>
+  <div class="dash-card" id="dbSyncCard" style="margin-top:12px;">
+    <div id="dbSyncBody" class="dash-sub" style="display:block;">Checking sync status…</div>
+    <button class="btn small" id="dbSyncNowBtn" style="margin-top:14px;">↻ Sync now</button>
+  </div>
 </main>
 
 <script src="js/admin.js"></script>
@@ -139,6 +145,60 @@ async function loadDashboard(){
 document.getElementById("refreshBtn").addEventListener("click", loadDashboard);
 loadDashboard();
 setInterval(loadDashboard, 15000);
+
+// ─── Neon database sync status ─────────────────────────────
+function timeAgo(iso) {
+  if (!iso) return "never";
+  const secs = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+  if (secs < 60) return `${secs}s ago`;
+  if (secs < 3600) return `${Math.round(secs / 60)}m ago`;
+  return `${Math.round(secs / 3600)}h ago`;
+}
+
+async function loadDbSync() {
+  const body = document.getElementById("dbSyncBody");
+  try {
+    const s = await adminGet("/admin/db-status");
+    if (!s.enabled) {
+      body.innerHTML = `<span style="color:var(--muted)">Neon sync is OFF — set DATABASE_URL in your environment to enable it. Data is kept on local files only.</span>`;
+      return;
+    }
+    const dot = s.connected ? "🟢" : "🔴";
+    body.innerHTML = `
+      <div style="display:flex;flex-wrap:wrap;gap:18px;">
+        <span>${dot} <strong>${s.connected ? "Connected" : "Disconnected"}</strong> to Neon Postgres</span>
+        <span>Payment provider: <strong style="text-transform:uppercase">${s.paymentProvider}</strong></span>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:18px;margin-top:8px;">
+        <span>Last export: <strong>${timeAgo(s.lastExportAt)}</strong> ${s.lastExportOk === false ? "⚠️" : ""}</span>
+        <span>Last restore: <strong>${timeAgo(s.lastRestoreAt)}</strong> ${s.lastRestoreOk === false ? "⚠️" : ""}</span>
+        <span>Export every ${Math.round(s.exportIntervalMs / 1000)}s · Restore safety-net every ${Math.round(s.restoreIntervalMs / 60000)}m</span>
+      </div>
+      ${s.lastError ? `<div style="margin-top:8px;color:var(--red);font-size:12px;">Last error: ${s.lastError}</div>` : ""}
+    `;
+  } catch (err) {
+    body.innerHTML = `<span style="color:var(--red)">${err.message}</span>`;
+  }
+}
+
+document.getElementById("dbSyncNowBtn").addEventListener("click", async (e) => {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  const original = btn.textContent;
+  btn.textContent = "Syncing…";
+  try {
+    await adminPost("/admin/db-sync-now");
+    await loadDbSync();
+  } catch (err) {
+    document.getElementById("dbSyncBody").innerHTML = `<span style="color:var(--red)">${err.message}</span>`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = original;
+  }
+});
+
+loadDbSync();
+setInterval(loadDbSync, 15000);
 </script>
 </body>
 </html>

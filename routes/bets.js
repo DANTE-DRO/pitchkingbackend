@@ -2,7 +2,7 @@ const express = require("express");
 const crypto = require("crypto");
 const store = require("../lib/store");
 const { requireAdmin } = require("../lib/auth");
-const { initiateSTKPush, waitForSettlement } = require("../lib/payment");
+const { initiateSTKPush, waitForSettlement, resolvePayment } = require("../lib/payment");
 
 const router = express.Router();
 
@@ -40,20 +40,22 @@ router.post("/bets", async (req, res) => {
     return res.status(409).json({ error: "That playing code is already in use. Please choose another." });
   }
 
-  // 1) Real STK Push to the creator's phone.
-  const payment = await initiateSTKPush({
+  // 1) Take payment — mobile money STK (unchanged) or the new card option.
+  const paymentMethod = req.body.paymentMethod === "card" ? "card" : "mobile_money";
+  const { payment, settlement } = await resolvePayment({
+    paymentMethod,
     phone,
     amount: stake,
     accountRef: code,
     description: `Challenge stake for playing code ${code}`,
+    reference: req.body.reference,
+    email,
   });
   if (!payment.success) {
     return res.status(402).json({ error: payment.error || "Deposit could not be completed. Please try again." });
   }
 
-  // 2) Wait for the KCB callback to confirm the customer entered
-  //    their M-Pesa PIN. Only persist the bet after settlement.
-  const settlement = await waitForSettlement(payment.checkoutRequestId);
+  // 2) Only persist the bet after settlement actually succeeds.
   if (settlement.status !== "SUCCESS") {
     return res.status(402).json({
       error: settlement.message || "Payment was not completed. Please try again.",
@@ -103,19 +105,22 @@ router.post("/bets/:id/join", async (req, res) => {
     });
   }
 
-  // 1) Real STK Push to the opponent's phone.
-  const payment = await initiateSTKPush({
+  // 1) Take payment — mobile money STK (unchanged) or the new card option.
+  const paymentMethod = req.body.paymentMethod === "card" ? "card" : "mobile_money";
+  const { payment, settlement } = await resolvePayment({
+    paymentMethod,
     phone,
     amount: bet.amount,
     accountRef: bet.playingCode,
     description: `Challenge stake for playing code ${bet.playingCode}`,
+    reference: req.body.reference,
+    email,
   });
   if (!payment.success) {
     return res.status(402).json({ error: payment.error || "Deposit could not be completed. Please try again." });
   }
 
-  // 2) Wait for real settlement before marking the bet active.
-  const settlement = await waitForSettlement(payment.checkoutRequestId);
+  // 2) Only mark the bet active after real settlement.
   if (settlement.status !== "SUCCESS") {
     return res.status(402).json({
       error: settlement.message || "Payment was not completed. Please try again.",

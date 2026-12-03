@@ -28,6 +28,18 @@ services:
         sync: false
       - key: ALLOWED_ORIGINS
         sync: false
+      - key: PAYMENT_PROVIDER
+        value: paystack
+      - key: DATABASE_URL
+        sync: false
+      - key: PAYSTACK_SECRET_KEY
+        sync: false
+      - key: PAYSTACK_PUBLIC_KEY
+        sync: false
+      - key: PAYSTACK_CURRENCY
+        value: KES
+      - key: PAYSTACK_MPESA_PROVIDER
+        value: mpesa
       - key: KCB_CONSUMER_KEY
         sync: false
       - key: KCB_CONSUMER_SECRET

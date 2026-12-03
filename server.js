@@ -28,6 +28,7 @@ const fs = require("fs");
 
 const store = require("./lib/store");
 const wallet = require("./lib/wallet");
+const db = require("./lib/db");
 const { ensureDefaultAdmin } = require("./lib/auth");
 const {
   securityHeaders,
@@ -54,6 +55,14 @@ store.init();
 wallet.init();
 ensureDefaultAdmin();
 
+// Neon Postgres backup/restore layer — fully additive and fail-safe.
+// Runs in the background: the server starts and serves requests
+// immediately even if Neon is slow to answer or unreachable. See
+// backend/lib/db.js for the full export/restore schedule.
+db.init().catch((err) => {
+  console.warn("[neon-db] init failed — continuing with file storage only:", err && err.message);
+});
+
 // Safety net: one unexpected error should never take the whole site down.
 process.on("unhandledRejection", (err) => {
   console.error("[unhandledRejection]", err && err.message);
@@ -78,6 +87,14 @@ app.use(corsStrict());
 // Handle preflight explicitly (corsStrict already answers OPTIONS 204, but
 // this line keeps the intent visible).
 app.options("*", corsStrict());
+
+// Paystack signs the RAW request body (HMAC-SHA512), so this one route
+// must receive the untouched bytes, not the parsed JSON object the rest
+// of the API gets. Mounting this BEFORE the global express.json() below
+// means body-parser's own "already parsed" guard makes json() a no-op
+// for this path — req.body stays a Buffer here, and a normal parsed
+// object everywhere else.
+app.use("/api/paystack/webhook", express.raw({ type: "application/json", limit: "256kb" }));
 
 // Body parsing — smaller default than before (was 2mb → 256kb) to reduce
 // abuse surface. Individual routes that need more raise their own limit.
@@ -146,6 +163,7 @@ app.use("/api", require("./routes/bets"));
 app.use("/api", require("./routes/challenges"));
 app.use("/api", require("./routes/admin"));
 app.use("/api", require("./routes/cp"));
+app.use("/api", require("./routes/paystack"));
 
 // KCB Buni callback + polling + smoke test.
 // Mounted at the root so KCB_CALLBACK_URL = https://<host>/callback works directly.
